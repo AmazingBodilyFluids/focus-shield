@@ -43,7 +43,7 @@ class BlockedPageServer(private val line: () -> String, private val ogrePng: () 
                     val bytes = when {
                         image -> ogre
                         path.startsWith("/favicon") -> ByteArray(0)
-                        else -> page(param(path, "site"), param(path, "n").toIntOrNull() ?: 1).toByteArray(Charsets.UTF_8)
+                        else -> page(param(path, "site")).toByteArray(Charsets.UTF_8)
                     }
                     val status = if (bytes.isEmpty()) "404 Not Found" else "200 OK"
                     val type = if (image) "image/png" else "text/html; charset=utf-8"
@@ -87,13 +87,11 @@ class BlockedPageServer(private val line: () -> String, private val ogrePng: () 
     private fun esc(v: String) =
         v.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 
-    private fun page(site: String, attempt: Int): String {
+    private fun page(site: String): String {
         val safe = esc(site)
         val what = if (safe.isEmpty()) "This site" else "<b>$safe</b>"
         val taunt = esc(try { line() } catch (e: Exception) { "Denied." })
-        val next = urlFor(site) + "&n=" + (attempt + 1)
-        val counter = if (attempt > 1) "<p class=\"n\">Attempt $attempt. The Guardian is keeping count.</p>" else ""
-        val anim = listOf("peek", "spin", "wobble", "stomp")[(attempt + site.length) % 4]
+        val anim = listOf("peek", "spin", "wobble", "stomp").random()
         return """<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Blocked by Threshold</title>
@@ -109,7 +107,6 @@ p{color:#9a9cb2;font-size:14px;margin:12px 0 0}p b{color:#f4bccb;font-family:mon
 .a{display:flex;gap:10px;margin-top:28px;flex-wrap:wrap;justify-content:center}
 .a a{padding:10px 18px;border-radius:999px;text-decoration:none;font-size:14px;font-weight:500;border:1px solid #2e3144;background:#232636;color:#ecebf3}
 .a a.p{background:#ead6a6;border-color:#ead6a6;color:#1a1712}
-.n{position:absolute;bottom:24px;left:0;right:0;font-size:12px}
 @keyframes peek{from{transform:translateY(90%) rotate(-12deg)}}
 @keyframes spin{from{transform:scale(0) rotate(-540deg)}}
 @keyframes wobble{20%{transform:rotate(-14deg)}40%{transform:rotate(12deg)}60%{transform:rotate(-8deg)}80%{transform:rotate(5deg)}}
@@ -121,8 +118,7 @@ p{color:#9a9cb2;font-size:14px;margin:12px 0 0}p b{color:#f4bccb;font-family:mon
 <img class="ogre" src="/ogre.png" alt="The Guardian" width="172" height="172">
 <h1>$taunt</h1>
 <p>$what is behind the threshold.</p>
-<div class="a"><a href="$next">Try again</a><a class="p" href="about:blank">Close this tab</a></div>
-$counter
+<div class="a"><a class="p" href="about:blank">Close this tab</a></div>
 </body></html>"""
     }
 

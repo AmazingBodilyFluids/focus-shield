@@ -40,7 +40,6 @@ class MainActivity : Activity() {
     private lateinit var dnsDot: View
     private lateinit var dnsText: TextView
     private lateinit var dnsButton: TextView
-    private lateinit var lastAddress: TextView
 
     private lateinit var rulesTag: TextView
     private lateinit var chargerSwitch: PillSwitch
@@ -51,11 +50,11 @@ class MainActivity : Activity() {
     private lateinit var windowStepper: Stepper
     private lateinit var saveButton: TextView
 
-    private lateinit var packsTag: TextView
-    private lateinit var packRows: LinearLayout
     private lateinit var lists: BlockLists
     private lateinit var linesTag: TextView
     private lateinit var customBox: LinearLayout
+    private lateinit var appBox: LinearLayout
+    private lateinit var restoreButton: TextView
 
     /** Unsaved edits to the unlock rules. */
     private var draftCharger = true
@@ -126,7 +125,6 @@ class MainActivity : Activity() {
 
         col.addView(protectionCard(), spaced(dp(22)))
         col.addView(rulesCard())
-        col.addView(packsCard())
         lists = BlockLists()
         col.addView(lists.card)
         col.addView(linesCard())
@@ -186,8 +184,6 @@ class MainActivity : Activity() {
         dnsText = Ui.muted(this, "", 12f)
         dnsButton = Ui.button(this, "Turn on") { startDnsFilter() }
         card.addView(statusRow("DNS filter", dnsDot, dnsText, dnsButton, true))
-        lastAddress = Ui.text(this, "", 12f, Ui.MUTED).apply { typeface = android.graphics.Typeface.MONOSPACE }
-        card.addView(statusRow("Last address read", dot().apply { background = Ui.rounded(context, Ui.MUTED, 99f) }, lastAddress, null, true))
         restrictNote = note(
             "If Android refuses with \"App was denied access\" or \"Restricted setting\":\n" +
                 "1. Tap Open App info below.\n" +
@@ -201,8 +197,10 @@ class MainActivity : Activity() {
         }
         card.addView(appInfoButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
         card.addView(note(
-            "The DNS filter shows as a VPN, but only website name lookups go through it. Tip: in " +
-                "Settings → VPN → Threshold, turn on \"Always-on VPN\" (leave \"Block connections without VPN\" off)."
+            "The DNS filter shows as a VPN, but only website name lookups go through it. Android runs one VPN " +
+                "at a time, so the filter pauses while another VPN is connected and comes back when it disconnects. " +
+                "If you never use another VPN, you can turn on \"Always-on VPN\" in Settings → VPN → Threshold " +
+                "(leave \"Block connections without VPN\" off)."
         ))
         return card
     }
@@ -312,6 +310,46 @@ class MainActivity : Activity() {
         val set: (Set<String>) -> Unit,
     )
 
+    /** A title row with a count and a chevron that folds the [body] below it open and shut. */
+    private inner class Fold(title: String, parent: LinearLayout, divider: Boolean) {
+        private val count = Ui.text(this@MainActivity, "", 12f, Ui.MUTED, Ui.MEDIUM)
+        private val chevron = Ui.text(this@MainActivity, "›", 22f, Ui.GOLD, Ui.MEDIUM).apply {
+            gravity = Gravity.CENTER
+        }
+        val body = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(0, 0, 0, dp(12))
+        }
+        var open = false
+            private set
+
+        init {
+            parent.addView(LinearLayout(this@MainActivity).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(12), 0, dp(12))
+                if (divider) background = Ui.topLine(context)
+                isClickable = true
+                contentDescription = title
+                setOnClickListener { toggle() }
+                addView(Ui.text(context, title, 15f, Ui.TEXT, Ui.MEDIUM), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                addView(count, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(10) })
+                addView(chevron, LinearLayout.LayoutParams(dp(24), dp(24)))
+            })
+            parent.addView(body)
+        }
+
+        fun setCount(s: String) {
+            count.text = s
+        }
+
+        private fun toggle() {
+            open = !open
+            body.visibility = if (open) View.VISIBLE else View.GONE
+            chevron.animate().rotation(if (open) 90f else 0f).setDuration(180).start()
+        }
+    }
+
     private inner class BlockLists {
         val specs = listOf(
             ListSpec("Apps", "Apps that are closed the moment they open.", "Package name, e.g. com.example.app", false,
@@ -323,63 +361,165 @@ class MainActivity : Activity() {
             ListSpec("Browsers", "Installed browsers are found automatically. Add a package name only if one is missed.",
                 "Package name", false, { prefs.browsers }, { prefs.browsers = it }),
         )
-        var current = 0
         val card = Ui.card(this@MainActivity)
         private val tag: TextView = cardHeader(card, "Block lists")
-        private val tabs = LinearLayout(this@MainActivity).apply {
-            background = Ui.rounded(context, Ui.RAISED, 14f)
-            setPadding(dp(4), dp(4), dp(4), dp(4))
-        }
-        private val hintText = Ui.muted(this@MainActivity, "")
         private val lockNote = note("")
-        private val rows = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
-        private val input = textInput("")
-        private val pick = Ui.button(this@MainActivity, "Choose from installed apps") { pickApps() }
-        private val labels = HashMap<String, String>()
+        private val sections: List<ListSection>
+        private val packFold: Fold
+        private val packRows = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
 
         init {
-            card.addView(tabs, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) })
-            card.addView(hintText, rowParams().apply { topMargin = dp(10) })
             card.addView(lockNote)
-            card.addView(rows, rowParams())
-            card.addView(addRow(input) { add() })
-            card.addView(pick, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
+            val folds = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
+            card.addView(folds, rowParams())
+            sections = specs.mapIndexed { i, spec -> ListSection(spec, Fold(spec.name, folds, divider = i > 0), isApps = i == 0) }
+            packFold = Fold("Known blocklists", folds, divider = true)
+            packFold.body.addView(Ui.muted(this@MainActivity,
+                "Ready-made lists of well-known apps and sites, blocked on top of your own lists. Tap a list to see everything in it."))
+            packFold.body.addView(packRows, rowParams())
+            packFold.body.addView(Ui.button(this@MainActivity, "Add known blocklist", primary = true) { pickPacks() },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
+            render()
         }
-
-        private fun label(pkg: String): String? = labels.getOrPut(pkg) {
-            try {
-                packageManager.getApplicationInfo(pkg, 0).loadLabel(packageManager).toString()
-            } catch (e: Exception) {
-                ""
-            }
-        }.ifEmpty { null }
 
         fun render() {
             val open = prefs.isUnlocked
-            val spec = specs[current]
             tag.text = if (open) "ADD & REMOVE" else "ADD ONLY"
-            tabs.removeAllViews()
-            specs.forEachIndexed { i, s ->
-                val sel = i == current
-                tabs.addView(Ui.text(this@MainActivity, "${s.name}\n${s.get().size}", 12f, if (sel) Ui.GOLD else Ui.MUTED, Ui.MEDIUM).apply {
-                    gravity = Gravity.CENTER
-                    setPadding(0, dp(6), 0, dp(6))
-                    background = if (sel) Ui.rounded(context, Ui.SURFACE, 10f) else null
-                    isClickable = true
-                    setOnClickListener { current = i; render() }
-                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            }
-            hintText.text = spec.hint
             lockNote.text = if (open) "✓ Unlocked: untick an item to remove it."
             else "🔒 Locked: you can add, but not remove. Ticks stay on until the Guardian is moved."
-            input.hint = spec.inputHint
-            pick.visibility = if (current == 0) View.VISIBLE else View.GONE
+            sections.forEach { it.render() }
+            renderPacks()
+        }
 
+        private fun renderPacks() {
+            val added = Blocklists.ALL.filter { it.id in prefs.blocklists }
+            packFold.setCount("${added.size} of ${Blocklists.ALL.size} on")
+            packRows.removeAllViews()
+            if (added.isEmpty()) packRows.addView(Ui.muted(this@MainActivity, "None added yet."))
+            added.forEachIndexed { i, pack ->
+                val box = Ui.tickbox(this@MainActivity).apply { isChecked = true }
+                val row = LinearLayout(this@MainActivity).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(4), 0, dp(4))
+                    if (i > 0) background = Ui.topLine(context)
+                    addView(box)
+                    addView(LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        isClickable = true
+                        contentDescription = "Show everything in ${pack.name}"
+                        setOnClickListener { showPack(pack) }
+                        addView(Ui.text(context, pack.name, 14f, Ui.TEXT, Ui.MEDIUM))
+                        addView(Ui.muted(context, pack.counts, 11.5f))
+                    }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                    addView(Ui.text(context, "View", 12.5f, Ui.GOLD, Ui.MEDIUM).apply {
+                        setPadding(dp(10), dp(10), dp(4), dp(10))
+                        isClickable = true
+                        setOnClickListener { showPack(pack) }
+                    })
+                }
+                box.setOnCheckedChangeListener { _, checked ->
+                    if (checked) return@setOnCheckedChangeListener
+                    if (!prefs.isUnlocked) {
+                        box.isChecked = true
+                        Ui.shake(row)
+                        toast("Locked: a blocklist can't be removed until you unlock")
+                    } else {
+                        prefs.blocklists = prefs.blocklists - pack.id
+                        toast("Removed ${pack.name}")
+                        renderPacks()
+                    }
+                }
+                packRows.addView(row)
+            }
+        }
+
+        /** Offers the known blocklists that aren't on yet. Nothing is added until "Add selected" is tapped. */
+        private fun pickPacks() {
+            val choices = Blocklists.ALL.filter { it.id !in prefs.blocklists }
+            if (choices.isEmpty()) {
+                toast("All known blocklists are already on"); return
+            }
+            val checked = BooleanArray(choices.size)
+            AlertDialog.Builder(this@MainActivity, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Add known blocklist")
+                .setMultiChoiceItems(choices.map { "${it.name}\n${it.about}" }.toTypedArray(), checked) { _, i, c ->
+                    checked[i] = c
+                }
+                .setPositiveButton("Add selected") { _, _ ->
+                    val chosen = choices.filterIndexed { i, _ -> checked[i] }
+                    if (chosen.isNotEmpty()) {
+                        prefs.blocklists = prefs.blocklists + chosen.map { it.id }
+                        renderPacks()
+                        toast("Added: " + chosen.joinToString(", ") { it.name })
+                    }
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+    }
+
+    private val labels = HashMap<String, String>()
+
+    /** An installed app's name, or null if it isn't installed. */
+    private fun label(pkg: String): String? = labels.getOrPut(pkg) {
+        try {
+            packageManager.getApplicationInfo(pkg, 0).loadLabel(packageManager).toString()
+        } catch (e: Exception) {
+            ""
+        }
+    }.ifEmpty { null }
+
+    /** Everything a known blocklist blocks: its sites first, then its apps and app keywords. */
+    private fun showPack(pack: Blocklists.Pack) {
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(6), dp(22), dp(10))
+        }
+        fun section(title: String, items: List<String>) {
+            if (items.isEmpty()) return
+            col.addView(Ui.text(this, "$title · ${items.size}", 12f, Ui.GOLD, Ui.MEDIUM).apply {
+                letterSpacing = 0.06f
+                setPadding(0, dp(14), 0, dp(6))
+            })
+            col.addView(Ui.text(this, items.joinToString("\n"), 13f, Ui.TEXT).apply {
+                typeface = android.graphics.Typeface.MONOSPACE
+                setLineSpacing(0f, 1.25f)
+                setTextIsSelectable(true)
+            })
+        }
+        col.addView(Ui.muted(this, pack.about, 12.5f))
+        section("SITES", pack.sites.sorted())
+        section("SITES BLOCKED IN BROWSERS ONLY", pack.pageOnlySites.sorted())
+        section("APPS", pack.apps.map { pkg -> label(pkg)?.let { "$it  ($pkg)" } ?: pkg }.sortedBy { it.lowercase() })
+        section("APP KEYWORDS", pack.appKeywords.sorted())
+        AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle(pack.name)
+            .setView(ScrollView(this).apply { addView(col) })
+            .setPositiveButton("Close", null)
+            .show()
+    }
+
+    /** One of the user's own lists, folded under its chevron. */
+    private inner class ListSection(private val spec: ListSpec, private val fold: Fold, private val isApps: Boolean) {
+        private val rows = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
+        private val input = textInput(spec.inputHint)
+
+        init {
+            fold.body.addView(Ui.muted(this@MainActivity, spec.hint))
+            fold.body.addView(rows, rowParams())
+            fold.body.addView(addRow(input) { add() })
+            if (isApps) fold.body.addView(Ui.button(this@MainActivity, "Choose from installed apps") { pickApps() },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
+        }
+
+        fun render() {
+            val all = spec.get()
+            fold.setCount(all.size.toString())
             rows.removeAllViews()
-            val items = spec.get().sortedBy { (if (current == 0) label(it) ?: it else it).lowercase() }
+            val items = all.sortedBy { (if (isApps) label(it) ?: it else it).lowercase() }
             if (items.isEmpty()) rows.addView(Ui.muted(this@MainActivity, "Nothing on this list yet."))
             items.forEachIndexed { i, item ->
-                val name = if (current == 0) label(item) else null
+                val name = if (isApps) label(item) else null
                 val box = Ui.tickbox(this@MainActivity).apply { isChecked = true }
                 val row = LinearLayout(this@MainActivity).apply {
                     gravity = Gravity.CENTER_VERTICAL
@@ -411,7 +551,6 @@ class MainActivity : Activity() {
         }
 
         private fun add() {
-            val spec = specs[current]
             val typed = input.text.toString().split(',', ' ', '\n')
                 .map { it.trim().let { t -> if (spec.lowercase) t.lowercase() else t } }
                 .filter { it.isNotEmpty() }
@@ -447,86 +586,12 @@ class MainActivity : Activity() {
         }
     }
 
-    // ---------------------------------------------------------------- known blocklists
-
-    private fun packsCard(): View {
-        val card = Ui.card(this)
-        packsTag = cardHeader(card, "Known blocklists")
-        card.addView(Ui.muted(this, "Ready-made lists of well-known apps and sites, blocked on top of your own lists. Adding works any time; removing needs an unlock."))
-        packRows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        card.addView(packRows, rowParams())
-        card.addView(Ui.button(this, "Add known blocklist", primary = true) { pickPacks() },
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
-        renderPacks()
-        return card
-    }
-
-    private fun renderPacks() {
-        val on = prefs.blocklists
-        val added = Blocklists.ALL.filter { it.id in on }
-        packsTag.text = "${added.size} OF ${Blocklists.ALL.size} ON"
-        packRows.removeAllViews()
-        if (added.isEmpty()) packRows.addView(Ui.muted(this, "None added yet."))
-        added.forEachIndexed { i, pack ->
-            val box = Ui.tickbox(this).apply { isChecked = true }
-            val row = LinearLayout(this).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dp(4), 0, dp(4))
-                if (i > 0) background = Ui.topLine(context)
-                addView(box)
-                addView(LinearLayout(context).apply {
-                    orientation = LinearLayout.VERTICAL
-                    addView(Ui.text(context, pack.name, 14f, Ui.TEXT, Ui.MEDIUM))
-                    addView(Ui.muted(context, pack.counts, 11.5f))
-                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            }
-            box.setOnCheckedChangeListener { _, checked ->
-                if (checked) return@setOnCheckedChangeListener
-                if (!prefs.isUnlocked) {
-                    box.isChecked = true
-                    Ui.shake(row)
-                    toast("Locked: a blocklist can't be removed until you unlock")
-                } else {
-                    prefs.blocklists = prefs.blocklists - pack.id
-                    toast("Removed ${pack.name}")
-                    renderPacks()
-                }
-            }
-            packRows.addView(row)
-        }
-    }
-
-    /** Offers the known blocklists that aren't on yet. Nothing is added until "Add selected" is tapped. */
-    private fun pickPacks() {
-        val on = prefs.blocklists
-        val choices = Blocklists.ALL.filter { it.id !in on }
-        if (choices.isEmpty()) {
-            toast("All known blocklists are already on"); return
-        }
-        val checked = BooleanArray(choices.size)
-        AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-            .setTitle("Add known blocklist")
-            .setMultiChoiceItems(choices.map { "${it.name}\n${it.about}" }.toTypedArray(), checked) { _, i, c ->
-                checked[i] = c
-            }
-            .setPositiveButton("Add selected") { _, _ ->
-                val chosen = choices.filterIndexed { i, _ -> checked[i] }
-                if (chosen.isNotEmpty()) {
-                    prefs.blocklists = prefs.blocklists + chosen.map { it.id }
-                    renderPacks()
-                    toast("Added: " + chosen.joinToString(", ") { it.name })
-                }
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
     // ---------------------------------------------------------------- block screens
 
     private fun linesCard(): View {
         val card = Ui.card(this)
         linesTag = cardHeader(card, "Block screens")
-        card.addView(Ui.muted(this, "The Guardian picks a taunt at random whenever something blocked is opened."))
+        card.addView(Ui.muted(this, "The Guardian picks a taunt at random whenever something blocked is opened. Tap a taunt to edit it."))
         val appSwitch = PillSwitch(this)
         val customSwitch = PillSwitch(this)
         appSwitch.set(prefs.appTaunts)
@@ -540,17 +605,26 @@ class MainActivity : Activity() {
             else { prefs.customTaunts = on; renderLines() }
         }
         card.addView(Ui.row(this, "App taunts", "Threshold's own lines", appSwitch, divider = false), rowParams())
-        card.addView(Ui.row(this, "Custom taunts", "Your own lines. Tap one to edit it.", customSwitch))
+        appBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        card.addView(appBox)
+        restoreButton = Ui.text(this, "Restore the original app taunts", 12.5f, Ui.GOLD, Ui.MEDIUM).apply {
+            setPadding(0, dp(8), 0, dp(8))
+            isClickable = true
+            setOnClickListener { restoreAppLines() }
+        }
+        card.addView(restoreButton)
+        card.addView(Ui.row(this, "Custom taunts", "Your own lines", customSwitch))
         customBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        card.addView(customBox, rowParams())
+        card.addView(customBox)
         val input = textInput("Write your own taunt")
         card.addView(addRow(input) {
             val t = input.text.toString().trim()
-            if (t in Defaults.BLOCK_LINES) {
+            if (t.isEmpty()) return@addRow
+            if (t in prefs.appLines || t in prefs.customLines) {
                 input.setText("")
                 toast("The Guardian already says that one")
-            } else if (t.isNotEmpty()) {
-                if (t !in prefs.customLines) prefs.customLines = listOf(t) + prefs.customLines
+            } else {
+                prefs.customLines = listOf(t) + prefs.customLines
                 input.setText("")
                 renderLines()
                 toast("Added to the Guardian's repertoire")
@@ -565,33 +639,47 @@ class MainActivity : Activity() {
         return card
     }
 
-    /** The user's own taunts, listed under the Custom taunts switch. The app's own are never listed. */
+    /** Which list a taunt lives in, so edits and deletes go back to the right one. */
+    private inner class TauntList(val get: () -> List<String>, val set: (List<String>) -> Unit, val empty: String)
+
+    private val appList by lazy { TauntList({ prefs.appLines }, { prefs.appLines = it }, "All deleted. Restore them below, or write your own.") }
+    private val customList by lazy { TauntList({ prefs.customLines }, { prefs.customLines = it }, "None yet. Write one below.") }
+
+    /** Both kinds of taunt, each listed under its switch. */
     private fun renderLines() {
-        val mine = prefs.customLines
-        linesTag.text = if (mine.size == 1) "1 CUSTOM" else "${mine.size} CUSTOM"
-        customBox.removeAllViews()
-        if (mine.isEmpty()) customBox.addView(Ui.muted(this, "None yet. Write one below."))
-        mine.forEachIndexed { i, line ->
-            customBox.addView(LinearLayout(this).apply {
+        val total = prefs.appLines.size + prefs.customLines.size
+        linesTag.text = if (total == 1) "1 TAUNT" else "$total TAUNTS"
+        fillTaunts(appBox, appList, prefs.appTaunts)
+        fillTaunts(customBox, customList, prefs.customTaunts)
+        restoreButton.visibility = if (prefs.appLines == Defaults.BLOCK_LINES) View.GONE else View.VISIBLE
+    }
+
+    private fun fillTaunts(box: LinearLayout, list: TauntList, on: Boolean) {
+        box.removeAllViews()
+        box.alpha = if (on) 1f else 0.5f
+        val lines = list.get()
+        if (lines.isEmpty()) box.addView(Ui.muted(this, list.empty).apply { setPadding(0, dp(4), 0, dp(8)) })
+        lines.forEachIndexed { i, line ->
+            box.addView(LinearLayout(this).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 if (i > 0) background = Ui.topLine(context)
                 addView(Ui.text(context, line, 14.5f, Ui.TEXT, Ui.DISPLAY).apply {
                     setPadding(0, dp(11), dp(8), dp(11))
                     contentDescription = "Edit taunt: $line"
                     isClickable = true
-                    setOnClickListener { editLine(line) }
+                    setOnClickListener { editLine(list, line) }
                 }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                 addView(Ui.text(context, "×", 20f, Ui.MUTED).apply {
                     gravity = Gravity.CENTER
                     contentDescription = "Delete taunt: $line"
                     isClickable = true
-                    setOnClickListener { deleteLine(line) }
+                    setOnClickListener { deleteLine(list, line) }
                 }, LinearLayout.LayoutParams(dp(44), dp(44)))
             })
         }
     }
 
-    private fun editLine(old: String) {
+    private fun editLine(list: TauntList, old: String) {
         val input = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             setText(old)
@@ -607,13 +695,11 @@ class MainActivity : Activity() {
             .setView(holder)
             .setPositiveButton("Save") { _, _ ->
                 val t = input.text.toString().replace('\n', ' ').trim()
-                val lines = prefs.customLines
                 when {
                     t.isEmpty() || t == old -> {}
-                    t in Defaults.BLOCK_LINES -> toast("The Guardian already says that one")
-                    t in lines -> toast("You already have that one")
+                    t in prefs.appLines || t in prefs.customLines -> toast("The Guardian already says that one")
                     else -> {
-                        prefs.customLines = lines.map { if (it == old) t else it }
+                        list.set(list.get().map { if (it == old) t else it })
                         renderLines()
                         toast("Saved")
                     }
@@ -623,12 +709,25 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun deleteLine(line: String) {
+    private fun deleteLine(list: TauntList, line: String) {
         AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
             .setTitle("Delete this taunt?")
             .setMessage(line)
             .setPositiveButton("Delete") { _, _ ->
-                prefs.customLines = prefs.customLines - line
+                list.set(list.get() - line)
+                renderLines()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun restoreAppLines() {
+        AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Restore the original app taunts?")
+            .setMessage("Your edits to the app taunts are undone. Your custom taunts stay as they are.")
+            .setPositiveButton("Restore") { _, _ ->
+                prefs.resetAppLines()
+                prefs.customLines = prefs.customLines.filter { it !in Defaults.BLOCK_LINES }
                 renderLines()
             }
             .setNegativeButton("Cancel", null)
@@ -723,14 +822,15 @@ class MainActivity : Activity() {
         restrictNote.visibility = if (on) View.GONE else View.VISIBLE
         appInfoButton.visibility = restrictNote.visibility
         val dnsOn = DnsVpnService.running
-        setDot(dnsDot, dnsOn || !prefs.dnsFilter)
+        val otherVpn = !dnsOn && prefs.dnsFilter && DnsVpnService.otherVpnActive(this)
+        setDot(dnsDot, dnsOn || otherVpn || !prefs.dnsFilter)
         dnsText.text = when {
             !prefs.dnsFilter -> "Switched off in the unlock rules"
             dnsOn -> "Running. Lookups for blocked sites fail in every app."
+            otherVpn -> "Paused while another VPN is connected. It turns itself back on when that VPN disconnects. Sites are still blocked in browsers."
             else -> "Not running. Tap Turn on and allow the connection request."
         }
-        dnsButton.visibility = if (prefs.dnsFilter && !dnsOn) View.VISIBLE else View.GONE
-        lastAddress.text = prefs.lastAddress.ifEmpty { "none yet" }
+        dnsButton.visibility = if (prefs.dnsFilter && !dnsOn && !otherVpn) View.VISIBLE else View.GONE
 
         // Hold countdown after the Guardian was moved
         val conds = conditions()
@@ -801,6 +901,9 @@ class MainActivity : Activity() {
 
     /** Turning the filter on only makes blocking stricter, so it's allowed while locked. */
     private fun startDnsFilter() {
+        if (DnsVpnService.otherVpnActive(this)) {
+            toast("Another VPN is connected. The DNS filter waits until it disconnects."); return
+        }
         val consent = VpnService.prepare(this)
         if (consent != null) {
             startActivityForResult(consent, REQ_VPN)

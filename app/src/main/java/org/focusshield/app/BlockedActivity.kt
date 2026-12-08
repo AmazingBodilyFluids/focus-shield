@@ -20,7 +20,6 @@ class BlockedActivity : Activity() {
     private lateinit var line: TextView
     private lateinit var what: TextView
     private lateinit var count: TextView
-    private var attempts = 0
     private var preview = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -48,10 +47,7 @@ class BlockedActivity : Activity() {
             addView(what, lp(dp(12)))
             addView(LinearLayout(context).apply {
                 gravity = Gravity.CENTER
-                addView(Ui.button(context, "Try again") { again() })
-                addView(Ui.button(context, "Take me home", primary = true) { leave() }, LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { leftMargin = dp(10) })
+                addView(Ui.button(context, "Take me home", primary = true) { leave() })
             }, lp(dp(28)))
         }
 
@@ -96,16 +92,8 @@ class BlockedActivity : Activity() {
         preview = intent?.getBooleanExtra(EXTRA_PREVIEW, false) ?: false
         val thing = intent?.getStringExtra(EXTRA_WHAT) ?: "This"
         what.text = "$thing is behind the threshold."
-        attempts = 0
         count.text = if (preview) "Preview. This is what a blocked app or site looks like." else ""
         line.text = prefs.randomLine()
-        entrance()
-    }
-
-    private fun again() {
-        attempts++
-        line.text = prefs.randomLine(not = line.text.toString())
-        count.text = "Attempt ${attempts + 1}. The Guardian is keeping count."
         entrance()
     }
 
