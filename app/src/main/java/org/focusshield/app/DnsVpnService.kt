@@ -2,8 +2,15 @@ package org.focusshield.app
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
 import android.os.ParcelFileDescriptor
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -17,6 +24,9 @@ import java.util.concurrent.Executors
  * A local "VPN" that only carries DNS. Android sends every app's DNS lookups to a fake
  * server address inside this tunnel; lookups for blocked sites get "no such site" back, the
  * rest are forwarded to a public resolver. No other traffic goes through it.
+ *
+ * Android runs one VPN at a time, so while another VPN app is connected the filter steps
+ * aside instead of fighting it, and comes back once that VPN disconnects (see [watch]).
  */
 class DnsVpnService : VpnService() {
 
@@ -34,7 +44,7 @@ class DnsVpnService : VpnService() {
         }
         if (tun != null) return START_STICKY
         prefs = Prefs(this)
-        if (!prefs.dnsFilter) {
+        if (!prefs.dnsFilter || otherVpnActive(this)) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -198,14 +208,74 @@ class DnsVpnService : VpnService() {
         var running = false
             private set
 
-        /** Starts the filter if it's switched on and the user already allowed the VPN. */
+        /**
+         * Starts the filter if it's switched on, no other VPN is connected, and the user
+         * already allowed the VPN.
+         */
         fun ensureRunning(ctx: Context) {
             if (running || !Prefs(ctx).dnsFilter) return
+            // Starting now would disconnect the other VPN; wait for it to go instead.
+            if (otherVpnActive(ctx)) return
             if (prepare(ctx) != null) return
             try {
                 ctx.startService(Intent(ctx, DnsVpnService::class.java))
             } catch (e: Exception) {
             }
+        }
+
+        /** True while a VPN other than the DNS filter is connected. */
+        fun otherVpnActive(ctx: Context): Boolean {
+            val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return false
+            return try {
+                @Suppress("DEPRECATION")
+                cm.allNetworks.any { n ->
+                    val caps = cm.getNetworkCapabilities(n) ?: return@any false
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) && !isOurs(caps)
+                }
+            } catch (e: Exception) {
+                false
+            }
+        }
+
+        /** Android 10+ tells a VPN's owner it owns it; before that, a running filter is the only VPN. */
+        private fun isOurs(caps: NetworkCapabilities): Boolean =
+            if (Build.VERSION.SDK_INT >= 29) caps.ownerUid == Process.myUid() else running
+
+        /**
+         * Follows VPNs coming and going for as long as [ctx] lives: when another VPN connects,
+         * Android cuts the filter off; when it disconnects, the filter is started again.
+         * Returns a function that stops watching.
+         */
+        fun watch(ctx: Context): () -> Unit {
+            val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return {}
+            val handler = Handler(Looper.getMainLooper())
+            val recheck = Runnable { ensureRunning(ctx) }
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) = later()
+                override fun onLost(network: Network) = later()
+                private fun later() {
+                    // Give Android a moment to finish swapping one VPN for the other.
+                    handler.removeCallbacks(recheck)
+                    handler.postDelayed(recheck, 3000)
+                }
+            }
+            val request = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
+                .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                .build()
+            try {
+                cm.registerNetworkCallback(request, callback)
+            } catch (e: Exception) {
+                return {}
+            }
+            val unwatch: () -> Unit = {
+                handler.removeCallbacks(recheck)
+                try {
+                    cm.unregisterNetworkCallback(callback)
+                } catch (e: Exception) {
+                }
+            }
+            return unwatch
         }
 
         fun stop(ctx: Context) {

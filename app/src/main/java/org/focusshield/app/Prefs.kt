@@ -22,6 +22,8 @@ class Prefs(context: Context) {
                 .putLong(KEY_UNLOCKED_UNTIL, SETUP)
                 .apply()
         }
+        // Older builds stored the last address read from a browser; it is no longer shown.
+        if (sp.contains("last_address")) sp.edit().remove("last_address").apply()
     }
 
     var blockedApps: Set<String>
@@ -104,7 +106,7 @@ class Prefs(context: Context) {
         }
         set(v) = sp.edit().putString(KEY_CUSTOM_LINES, v.joinToString(LINE_SEP)).apply()
 
-    /** Block screens card: use the app's built-in taunts. */
+    /** Block screens card: use the app's own taunts. */
     var appTaunts: Boolean
         get() = sp.getBoolean(KEY_APP_TAUNTS, true)
         set(v) = sp.edit().putBoolean(KEY_APP_TAUNTS, v).apply()
@@ -117,7 +119,7 @@ class Prefs(context: Context) {
     /** A random line from the kinds switched on, avoiding [not] when there is a choice. Falls back to the app's own. */
     fun randomLine(not: String? = null): String {
         val on = ((if (customTaunts) customLines else emptyList()) + (if (appTaunts) Defaults.BLOCK_LINES else emptyList()))
-            .distinct().ifEmpty { Defaults.BLOCK_LINES }
+            .distinct().ifEmpty { listOf("Denied.") }
         val pool = on.filter { it != not }.ifEmpty { on }
         return pool.random()
     }
@@ -125,15 +127,6 @@ class Prefs(context: Context) {
     var unlockedUntil: Long
         get() = sp.getLong(KEY_UNLOCKED_UNTIL, 0L)
         set(v) = sp.edit().putLong(KEY_UNLOCKED_UNTIL, v).apply()
-
-    /** What the blocker last read from a browser's address bar, shown in the app for checking. */
-    val lastAddress: String
-        get() = sp.getString(KEY_LAST_ADDRESS, "") ?: ""
-
-    fun recordLastAddress(browser: String, host: String) {
-        val v = "$host  ($browser)"
-        if (v != lastAddress) sp.edit().putString(KEY_LAST_ADDRESS, v).apply()
-    }
 
     /** While locked a list can only grow: anything missing from the new value is kept. */
     private fun addOnlyWhileLocked(old: Set<String>, new: Set<String>): Set<String> =
@@ -172,7 +165,6 @@ class Prefs(context: Context) {
         private const val KEY_UNLOCK_MINUTES = "unlock_minutes"
         private const val KEY_GUARD = "guard_settings"
         private const val KEY_UNLOCKED_UNTIL = "unlocked_until"
-        private const val KEY_LAST_ADDRESS = "last_address"
         private const val KEY_DNS_FILTER = "dns_filter"
         private const val KEY_LINES = "block_lines"
         private const val KEY_CUSTOM_LINES = "custom_block_lines"

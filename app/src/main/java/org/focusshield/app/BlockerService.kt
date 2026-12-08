@@ -22,6 +22,7 @@ class BlockerService : AccessibilityService() {
     private var browserCache: Set<String> = emptySet()
     private var browserCacheAt = 0L
     private var lastDnsCheckAt = 0L
+    private var stopVpnWatch: () -> Unit = {}
     private val handler = Handler(Looper.getMainLooper())
     private val blockedPage = BlockedPageServer(
         { Prefs(this).randomLine() },
@@ -32,9 +33,12 @@ class BlockerService : AccessibilityService() {
         prefs = Prefs(this)
         blockedPage.start()
         DnsVpnService.ensureRunning(this)
+        stopVpnWatch()
+        stopVpnWatch = DnsVpnService.watch(this)
     }
 
     override fun onDestroy() {
+        stopVpnWatch()
         blockedPage.stop()
         super.onDestroy()
     }
@@ -120,7 +124,6 @@ class BlockerService : AccessibilityService() {
         if (!hasWeb) return
         for (h in hosts) {
             val hit = prefs.blockedSiteFor(h) ?: continue
-            prefs.recordLastAddress(pkg, h)
             lastBlockAt = SystemClock.uptimeMillis()
             performGlobalAction(GLOBAL_ACTION_BACK)
             showBlocked(hit)
@@ -155,7 +158,6 @@ class BlockerService : AccessibilityService() {
         // While the address bar has focus the user is still typing, so it isn't a loaded page yet.
         if (bar.isFocused) return
         val host = hostOf(nodeText(bar) ?: return) ?: return
-        prefs.recordLastAddress(pkg, host)
         val hit = prefs.blockedSiteFor(host) ?: return
         blockTab(pkg, bar, hit)
     }
