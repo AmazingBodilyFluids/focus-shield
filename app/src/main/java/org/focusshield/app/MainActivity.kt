@@ -53,8 +53,6 @@ class MainActivity : Activity() {
     private lateinit var lists: BlockLists
     private lateinit var linesTag: TextView
     private lateinit var customBox: LinearLayout
-    private lateinit var appBox: LinearLayout
-    private lateinit var restoreButton: TextView
 
     /** Unsaved edits to the unlock rules. */
     private var draftCharger = true
@@ -591,7 +589,7 @@ class MainActivity : Activity() {
     private fun linesCard(): View {
         val card = Ui.card(this)
         linesTag = cardHeader(card, "Block screens")
-        card.addView(Ui.muted(this, "The Guardian picks a taunt at random whenever something blocked is opened. Tap a taunt to edit it."))
+        card.addView(Ui.muted(this, "The Guardian picks a taunt at random whenever something blocked is opened."))
         val appSwitch = PillSwitch(this)
         val customSwitch = PillSwitch(this)
         appSwitch.set(prefs.appTaunts)
@@ -605,22 +603,14 @@ class MainActivity : Activity() {
             else { prefs.customTaunts = on; renderLines() }
         }
         card.addView(Ui.row(this, "App taunts", "Threshold's own lines", appSwitch, divider = false), rowParams())
-        appBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        card.addView(appBox)
-        restoreButton = Ui.text(this, "Restore the original app taunts", 12.5f, Ui.GOLD, Ui.MEDIUM).apply {
-            setPadding(0, dp(8), 0, dp(8))
-            isClickable = true
-            setOnClickListener { restoreAppLines() }
-        }
-        card.addView(restoreButton)
-        card.addView(Ui.row(this, "Custom taunts", "Your own lines", customSwitch))
+        card.addView(Ui.row(this, "Custom taunts", "Your own lines. Tap one to edit it.", customSwitch))
         customBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         card.addView(customBox)
         val input = textInput("Write your own taunt")
         card.addView(addRow(input) {
             val t = input.text.toString().trim()
             if (t.isEmpty()) return@addRow
-            if (t in prefs.appLines || t in prefs.customLines) {
+            if (t in Defaults.BLOCK_LINES || t in prefs.customLines) {
                 input.setText("")
                 toast("The Guardian already says that one")
             } else {
@@ -639,20 +629,16 @@ class MainActivity : Activity() {
         return card
     }
 
-    /** Which list a taunt lives in, so edits and deletes go back to the right one. */
+    /** The user's own taunts, listed under the Custom taunts switch. The app's own are never listed. */
+    private fun renderLines() {
+        val n = prefs.customLines.size
+        linesTag.text = if (n == 1) "1 CUSTOM" else "$n CUSTOM"
+        fillTaunts(customBox, customList, prefs.customTaunts)
+    }
+
     private inner class TauntList(val get: () -> List<String>, val set: (List<String>) -> Unit, val empty: String)
 
-    private val appList by lazy { TauntList({ prefs.appLines }, { prefs.appLines = it }, "All deleted. Restore them below, or write your own.") }
     private val customList by lazy { TauntList({ prefs.customLines }, { prefs.customLines = it }, "None yet. Write one below.") }
-
-    /** Both kinds of taunt, each listed under its switch. */
-    private fun renderLines() {
-        val total = prefs.appLines.size + prefs.customLines.size
-        linesTag.text = if (total == 1) "1 TAUNT" else "$total TAUNTS"
-        fillTaunts(appBox, appList, prefs.appTaunts)
-        fillTaunts(customBox, customList, prefs.customTaunts)
-        restoreButton.visibility = if (prefs.appLines == Defaults.BLOCK_LINES) View.GONE else View.VISIBLE
-    }
 
     private fun fillTaunts(box: LinearLayout, list: TauntList, on: Boolean) {
         box.removeAllViews()
@@ -697,7 +683,7 @@ class MainActivity : Activity() {
                 val t = input.text.toString().replace('\n', ' ').trim()
                 when {
                     t.isEmpty() || t == old -> {}
-                    t in prefs.appLines || t in prefs.customLines -> toast("The Guardian already says that one")
+                    t in Defaults.BLOCK_LINES || t in prefs.customLines -> toast("The Guardian already says that one")
                     else -> {
                         list.set(list.get().map { if (it == old) t else it })
                         renderLines()
@@ -715,19 +701,6 @@ class MainActivity : Activity() {
             .setMessage(line)
             .setPositiveButton("Delete") { _, _ ->
                 list.set(list.get() - line)
-                renderLines()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
-    private fun restoreAppLines() {
-        AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-            .setTitle("Restore the original app taunts?")
-            .setMessage("Your edits to the app taunts are undone. Your custom taunts stay as they are.")
-            .setPositiveButton("Restore") { _, _ ->
-                prefs.resetAppLines()
-                prefs.customLines = prefs.customLines.filter { it !in Defaults.BLOCK_LINES }
                 renderLines()
             }
             .setNegativeButton("Cancel", null)

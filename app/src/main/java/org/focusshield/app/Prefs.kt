@@ -106,17 +106,6 @@ class Prefs(context: Context) {
         }
         set(v) = sp.edit().putString(KEY_CUSTOM_LINES, v.joinToString(LINE_SEP)).apply()
 
-    /**
-     * The app's own taunts as the user has edited them. Until the first edit this is
-     * [Defaults.BLOCK_LINES], so a new build's wording reaches anyone who hasn't edited them.
-     */
-    var appLines: List<String>
-        get() = sp.getString(KEY_APP_LINES, null)?.split(LINE_SEP)?.filter { it.isNotBlank() } ?: Defaults.BLOCK_LINES
-        set(v) = sp.edit().putString(KEY_APP_LINES, v.joinToString(LINE_SEP)).apply()
-
-    /** Puts the app's own taunts back to how they came. */
-    fun resetAppLines() = sp.edit().remove(KEY_APP_LINES).apply()
-
     /** Block screens card: use the app's own taunts. */
     var appTaunts: Boolean
         get() = sp.getBoolean(KEY_APP_TAUNTS, true)
@@ -129,7 +118,7 @@ class Prefs(context: Context) {
 
     /** A random line from the kinds switched on, avoiding [not] when there is a choice. Falls back to the app's own. */
     fun randomLine(not: String? = null): String {
-        val on = ((if (customTaunts) customLines else emptyList()) + (if (appTaunts) appLines else emptyList()))
+        val on = ((if (customTaunts) customLines else emptyList()) + (if (appTaunts) Defaults.BLOCK_LINES else emptyList()))
             .distinct().ifEmpty { listOf("Denied.") }
         val pool = on.filter { it != not }.ifEmpty { on }
         return pool.random()
@@ -179,7 +168,6 @@ class Prefs(context: Context) {
         private const val KEY_DNS_FILTER = "dns_filter"
         private const val KEY_LINES = "block_lines"
         private const val KEY_CUSTOM_LINES = "custom_block_lines"
-        private const val KEY_APP_LINES = "app_block_lines"
         private const val KEY_APP_TAUNTS = "app_taunts"
         private const val KEY_CUSTOM_TAUNTS = "custom_taunts"
         private const val LINE_SEP = "\u001F"
